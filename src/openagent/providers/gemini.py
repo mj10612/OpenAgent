@@ -340,6 +340,11 @@ class GeminiProvider(ChatProvider):
             if not terminal_received:
                 raise ProviderError("stream ended before finishReason", provider=self.name)
             if calls:
+                if finish_reason != FinishReason.STOP:
+                    raise ProviderError(
+                        f"Cannot execute tool calls after generation finished with {finish_reason.value}",
+                        provider=self.name,
+                    )
                 finish_reason = FinishReason.TOOL_CALLS
 
             assistant_message = Message.assistant(
