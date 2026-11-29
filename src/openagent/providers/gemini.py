@@ -234,6 +234,7 @@ class GeminiProvider(ChatProvider):
             response_parts: list[dict[str, Any]] = []
             usage = Usage()
             finish_reason = FinishReason.STOP
+            incomplete_finish_reason: FinishReason | None = None
             terminal_received = False
 
             async for event in iter_sse(response):
@@ -293,7 +294,12 @@ class GeminiProvider(ChatProvider):
                             ):
                                 finish_reason = FinishReason.CONTENT_FILTER
                             case _:
-                                finish_reason = FinishReason.STOP
+                                raise ProviderError(
+                                    f"Unsupported generation finish reason: {cand_finish}",
+                                    provider=self.name,
+                                )
+                        if finish_reason != FinishReason.STOP:
+                            incomplete_finish_reason = finish_reason
 
                     content = candidate.get("content") or {}
                     parts = content.get("parts") or []
@@ -337,6 +343,13 @@ class GeminiProvider(ChatProvider):
             if not terminal_received:
                 raise ProviderError("stream ended before finishReason", provider=self.name)
             if calls:
+                # Calls are accumulated across candidates, so a later STOP cannot clear an incomplete finish.
+                if incomplete_finish_reason is not None:
+                    raise ProviderError(
+                        "Cannot execute tool calls after generation finished with "
+                        f"{incomplete_finish_reason.value}",
+                        provider=self.name,
+                    )
                 finish_reason = FinishReason.TOOL_CALLS
 
             assistant_message = Message.assistant(
