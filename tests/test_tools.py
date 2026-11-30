@@ -17,6 +17,7 @@ from openagent.core.types import Message, ToolCall, ToolParam, ToolSpec
 from openagent.tools.agent_tools import ThinkTool, TodoTool, WebFetchTool
 from openagent.tools.base import Tool, ToolResult
 from openagent.tools.fs import (
+    MAX_OUTPUT_CHARS,
     EditFileTool,
     GlobFindTool,
     GrepSearchTool,
@@ -315,9 +316,52 @@ async def test_fs_write_and_read_file(sandbox_env: tuple[Path, dict[str, Tool]])
     read_res = await read_tool.execute(path="src/nested/app.py", offset=2, limit=2)
     assert not read_res.is_error
     lines = read_res.output.strip().split("\n")
-    assert len(lines) == 2
-    assert "2: line2" in lines[0]
-    assert "3: line3" in lines[1]
+    assert lines == ["[Showing lines 2-3 of 5. Continue with offset=4.]", "2: line2", "3: line3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", [{}, {"limit": 10**6}])
+async def test_read_file_reports_line_cap_and_continuation(tmp_path: Path, options: dict[str, int]) -> None:
+    (tmp_path / "large.txt").write_text("line\n" * 3000, encoding="utf-8")
+    tool = ReadFileTool(tmp_path)
+
+    result = await tool.execute(path="large.txt", **options)
+    assert not result.is_error
+    notice, *lines = result.output.splitlines()
+    assert notice == "[Showing lines 1-2000 of 3000. Continue with offset=2001.]"
+    assert len(lines) == 2000
+    assert lines[-1] == "2000: line"
+
+    remainder = await tool.execute(path="large.txt", offset=2001)
+    assert remainder.output.splitlines()[0] == "2001: line"
+    assert remainder.output.splitlines()[-1] == "3000: line"
+
+
+@pytest.mark.asyncio
+async def test_read_file_reports_empty_file_and_offsets_past_eof(tmp_path: Path) -> None:
+    (tmp_path / "empty.txt").write_text("", encoding="utf-8")
+    (tmp_path / "short.txt").write_text("line\n", encoding="utf-8")
+    tool = ReadFileTool(tmp_path)
+
+    empty = await tool.execute(path="empty.txt")
+    beyond_eof = await tool.execute(path="short.txt", offset=2)
+    assert not empty.is_error
+    assert empty.output == "[File is empty.]"
+    assert not beyond_eof.is_error
+    assert beyond_eof.output == "[Offset 2 is past EOF. File has 1 line.]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("character", ["x", "한"])
+async def test_read_file_character_cap_notice_reaches_model(tmp_path: Path, character: str) -> None:
+    (tmp_path / "wide.txt").write_text(character * MAX_OUTPUT_CHARS + "\nlast line", encoding="utf-8")
+    result = await ReadFileTool(tmp_path).execute(path="wide.txt", limit=1)
+
+    notice = f"[Output truncated at {MAX_OUTPUT_CHARS} characters. Started at line 1 of 2.]"
+    assert not result.is_error
+    assert result.output.startswith(f"{notice}\n1: {character}")
+    assert len(result.output) == MAX_OUTPUT_CHARS
+    assert notice in result.to_tool_message(name="read_file").tool_text()
 
 
 @pytest.mark.asyncio

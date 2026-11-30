@@ -24,6 +24,7 @@ from openagent.tools.base import DangerLevel, Tool, ToolResult
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_SCAN_ITEMS = 10000
 MAX_OUTPUT_CHARS = 100000
+MAX_READ_LINES = 2000
 DEFAULT_IGNORES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", ".tox"}
 
 
@@ -162,9 +163,9 @@ class ReadFileTool(BaseFSTool):
             ToolParam(
                 name="limit",
                 type="integer",
-                description="Maximum number of lines to return",
+                description=f"Maximum number of lines to return (up to {MAX_READ_LINES})",
                 required=False,
-                default=2000,
+                default=MAX_READ_LINES,
             ),
         ]
 
@@ -172,7 +173,7 @@ class ReadFileTool(BaseFSTool):
         call_id = str(kwargs.get("call_id", ""))
         path = str(kwargs.get("path", ""))
         offset = int(kwargs.get("offset", 1))
-        limit = max(1, min(int(kwargs.get("limit", 2000)), 2000))
+        limit = max(1, min(int(kwargs.get("limit", MAX_READ_LINES)), MAX_READ_LINES))
 
         if not path:
             return ToolResult(call_id=call_id, output="Parameter 'path' is required.", is_error=True)
@@ -210,12 +211,27 @@ class ReadFileTool(BaseFSTool):
             )
 
         lines = content.splitlines()
+        total_lines = len(lines)
         start_idx = max(1, offset)
-        end_idx = start_idx - 1 + max(1, limit)
-        selected_lines = lines[start_idx - 1 : end_idx]
+        if start_idx > total_lines:
+            if total_lines == 0 and start_idx == 1:
+                return ToolResult(call_id=call_id, output="[File is empty.]")
+            noun = "line" if total_lines == 1 else "lines"
+            return ToolResult(
+                call_id=call_id,
+                output=f"[Offset {start_idx} is past EOF. File has {total_lines} {noun}.]",
+            )
 
+        end_idx = min(start_idx - 1 + limit, total_lines)
+        selected_lines = lines[start_idx - 1 : end_idx]
         formatted = [f"{i}: {line}" for i, line in enumerate(selected_lines, start=start_idx)]
-        return ToolResult(call_id=call_id, output="\n".join(formatted)[:MAX_OUTPUT_CHARS])
+        output = "\n".join(formatted)
+        notice = ""
+        if end_idx < total_lines:
+            notice = f"[Showing lines {start_idx}-{end_idx} of {total_lines}. Continue with offset={end_idx + 1}.]\n"
+        if len(notice) + len(output) > MAX_OUTPUT_CHARS:
+            notice = f"[Output truncated at {MAX_OUTPUT_CHARS} characters. Started at line {start_idx} of {total_lines}.]\n"
+        return ToolResult(call_id=call_id, output=notice + output[: MAX_OUTPUT_CHARS - len(notice)])
 
 
 class WriteFileTool(BaseFSTool):
