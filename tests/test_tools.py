@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from openagent.core.types import Message, ToolCall, ToolParam, ToolSpec
+from openagent.tools import fs
 from openagent.tools.agent_tools import ThinkTool, TodoTool, WebFetchTool
 from openagent.tools.base import Tool, ToolResult
 from openagent.tools.fs import (
@@ -432,6 +433,34 @@ async def test_fs_directory_and_search_tools(sandbox_env: tuple[Path, dict[str, 
     res_grep_empty = await grep_tool.execute(query="nonexistent_needle", path=".")
     assert not res_grep_empty.is_error
     assert "no matches" in res_grep_empty.output.lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["glob_find", "grep_search"])
+@pytest.mark.parametrize("truncated", [False, True])
+@pytest.mark.parametrize("early_match", [False, True])
+async def test_search_reports_incomplete_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_name: str, truncated: bool, early_match: bool,
+) -> None:
+    monkeypatch.setattr(fs, "MAX_SCAN_ITEMS", 2)
+    filename = "a.match" if early_match else "a.txt"
+    (tmp_path / filename).write_text("needle" if early_match else "unrelated", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("unrelated", encoding="utf-8")
+    if truncated:
+        (tmp_path / "z.match").write_text("needle", encoding="utf-8")
+
+    registry = ToolRegistry(create_fs_tools(tmp_path))
+    arguments = {"pattern": "*.match"} if tool_name == "glob_find" else {"query": "needle"}
+    result = await registry.execute_call(ToolCall(id="scan", name=tool_name, arguments=arguments))
+    assert not result.is_error
+    notice = "[Scan truncated at 2 entries. Results may be incomplete.]"
+    assert (notice in result.output) is truncated
+    assert ("a.match" in result.output) is early_match
+    assert "z.match" not in result.output
+    if truncated:
+        assert result.output.startswith(notice)
+        assert notice in result.to_tool_message(name=tool_name).tool_text()
+        assert ("in scanned entries." in result.output) is not early_match
 
 
 @pytest.mark.asyncio

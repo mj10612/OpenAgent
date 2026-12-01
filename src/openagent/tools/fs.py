@@ -13,6 +13,8 @@ import fnmatch
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
 from functools import cache
 from itertools import islice
 from pathlib import Path
@@ -36,7 +38,20 @@ def _read_bounded(target: Path) -> bytes:
     return data
 
 
-def _walk(root: Path, workspace: Path):
+@dataclass
+class _ScanStatus:
+    truncated: bool = False
+
+    def format_results(self, matches: list[str], no_matches: str) -> str:
+        if not matches:
+            matches = [f"{no_matches} in scanned entries." if self.truncated else f"{no_matches}."]
+        notice = ""
+        if self.truncated:
+            notice = f"[Scan truncated at {MAX_SCAN_ITEMS} entries. Results may be incomplete.]\n"
+        return notice + "\n".join(matches)[: MAX_OUTPUT_CHARS - len(notice)]
+
+
+def _walk(root: Path, workspace: Path, status: _ScanStatus | None = None) -> Iterator[Path]:
     """Bound traversal and prune dependency directories and symlinks before descent."""
     count = 0
     for directory, dirs, files in os.walk(root, followlinks=False):
@@ -45,10 +60,12 @@ def _walk(root: Path, workspace: Path):
             item = Path(directory) / name
             if item.is_symlink() or not item.resolve().is_relative_to(workspace):
                 continue
+            if count >= MAX_SCAN_ITEMS:
+                if status is not None:
+                    status.truncated = True
+                return
             yield item
             count += 1
-            if count >= MAX_SCAN_ITEMS:
-                return
 
 
 def _glob_matches(path: str, pattern: str) -> bool:
@@ -524,10 +541,14 @@ class GlobFindTool(BaseFSTool):
                 is_error=True,
             )
 
+        scan = _ScanStatus()
         try:
             if not pattern or Path(pattern).is_absolute() or ".." in Path(pattern).parts:
                 raise ValueError("Pattern must stay within the search directory")
-            matches = [p for p in _walk(target, self.workspace_root) if _glob_matches(p.relative_to(target).as_posix(), pattern)]
+            matches = [
+                p for p in _walk(target, self.workspace_root, scan)
+                if _glob_matches(p.relative_to(target).as_posix(), pattern)
+            ]
         except Exception as exc:
             return ToolResult(
                 call_id=call_id,
@@ -543,9 +564,7 @@ class GlobFindTool(BaseFSTool):
             except Exception:
                 continue
 
-        if not rel_paths:
-            return ToolResult(call_id=call_id, output="No files matched pattern.")
-        return ToolResult(call_id=call_id, output="\n".join(rel_paths[:1000])[:MAX_OUTPUT_CHARS])
+        return ToolResult(call_id=call_id, output=scan.format_results(rel_paths[:1000], "No files matched pattern"))
 
 
 class GrepSearchTool(BaseFSTool):
@@ -601,7 +620,8 @@ class GrepSearchTool(BaseFSTool):
             )
 
         matches: list[str] = []
-        target_files = _walk(target, self.workspace_root) if target.is_dir() else [target]
+        scan = _ScanStatus()
+        target_files = _walk(target, self.workspace_root, scan) if target.is_dir() else [target]
 
         query_cmp = query if case_sensitive else query.lower()
 
@@ -637,9 +657,7 @@ class GrepSearchTool(BaseFSTool):
             if len(matches) >= 500:
                 break
 
-        if not matches:
-            return ToolResult(call_id=call_id, output="No matches found for query.")
-        return ToolResult(call_id=call_id, output="\n".join(matches)[:MAX_OUTPUT_CHARS])
+        return ToolResult(call_id=call_id, output=scan.format_results(matches, "No matches found for query"))
 
 
 class DeleteFileTool(BaseFSTool):
