@@ -9,6 +9,7 @@ Licensed under the Apache License, Version 2.0.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from pathlib import Path
@@ -160,6 +161,34 @@ class AgentRunner:
             if isinstance(todo, TodoTool):
                 metadata.todo_state = todo.snapshot_state()
             self.session_store.save_messages(self.session_id, self.messages.messages, metadata=metadata)
+
+    def undo_file_changes(self) -> str:
+        """Restore the latest file checkpoint and record it in the conversation."""
+        if self._turn_active:
+            raise RuntimeError("Cannot restore files during an active turn")
+
+        result = self.tools.changes.undo_with_paths()
+        if not result.restored_paths:
+            return result.message
+
+        workspace = Path(self.workspace_root).resolve() if self.workspace_root is not None else None
+        paths = []
+        for path in result.restored_paths:
+            if workspace is not None and path.is_relative_to(workspace):
+                path = path.relative_to(workspace)
+            paths.append(json.dumps(path.as_posix(), ensure_ascii=False))
+        report = f"{result.message}\nRestored paths:\n" + "\n".join(paths)
+        notice = Message.user(
+            "Workspace update from /undo. Earlier tool results may describe reverted changes. "
+            f"Re-read affected paths before relying on them.\n{report}"
+        )
+        notice.metadata["checkpoint_restore"] = True
+        self.messages.append(notice)
+        try:
+            self._persist_session()
+        except Exception as exc:
+            return f"{report}\nCould not save the restore notice to the session: {exc}"
+        return report
 
     async def run_turn(
         self,

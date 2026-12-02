@@ -360,8 +360,8 @@ async def run_repl(
             continue
         if not multiline and stripped.lower() in ('/changes', '/undo'):
             try:
-                changes = runner.tools.changes
-                active_console.print(changes.undo() if stripped.lower() == '/undo' else changes.describe(), markup=False)
+                report = runner.undo_file_changes() if stripped.lower() == '/undo' else runner.tools.changes.describe()
+                active_console.print(report, markup=False)
             except Exception as exc:
                 active_console.print(f'File recovery failed: {exc}', markup=False)
             continue

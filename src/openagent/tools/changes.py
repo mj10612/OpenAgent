@@ -28,6 +28,12 @@ class FileState:
         return self.data is not None or self.digest is not None
 
 
+@dataclass(frozen=True)
+class UndoResult:
+    message: str
+    restored_paths: tuple[Path, ...] = ()
+
+
 class ChangeTracker:
     """Keep twenty turns, with 40 MiB memory and 1 GiB disk snapshot caps.
 
@@ -274,9 +280,12 @@ class ChangeTracker:
             return self._diff(before, after) or "No file changes."
 
     def undo(self) -> str:
+        return self.undo_with_paths().message
+
+    def undo_with_paths(self) -> UndoResult:
         turn = next((turn for turn in reversed(self.turns) if turn), None)
         if turn is None:
-            return "No tracked changes to undo."
+            return UndoResult("No tracked changes to undo.")
         if any(entry.get("recovery_blocked") for entry in turn):
             raise ValueError("Undo blocked: checkpoint capture and restoration failed; cannot safely restore files")
         expected: dict[Path, FileState] = {}
@@ -299,7 +308,10 @@ class ChangeTracker:
         irreversible = any(entry.get("irreversible") for entry in turn)
         self._close_turn(turn)
         turn.clear()
-        return "Restored builtin file changes." + (" External side effects remain." if irreversible else "")
+        message = "Restored builtin file changes." if original else "No builtin file changes to restore."
+        if irreversible:
+            message += " External side effects remain."
+        return UndoResult(message, tuple(original))
 
 
     @staticmethod

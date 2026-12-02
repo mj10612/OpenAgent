@@ -7,11 +7,13 @@ from rich.console import Console
 
 from openagent.core.events import DoneEvent
 from openagent.core.provider import ChatProvider
-from openagent.core.types import Message, ToolCall, ToolSpec, Usage
+from openagent.core.types import FinishReason, Message, ToolCall, ToolSpec, Usage
 from openagent.providers.custom import CustomJsonPathProvider
 from openagent.providers.ollama import OllamaProvider
 from openagent.providers.openai_compat import OpenAICompatProvider
 from openagent.runner import AgentRunner
+from openagent.session.store import SessionStore
+from openagent.tools.fs import WriteFileTool
 from openagent.tools.registry import ToolRegistry
 from openagent.tui import app as tui
 
@@ -56,6 +58,51 @@ def setup_input(monkeypatch, lines):
     monkeypatch.setattr(tui, "PromptSession", lambda **kwargs: Session())
     output = io.StringIO()
     return Console(file=output, width=120, color_system=None), output
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [False, True])
+async def test_undo_records_restored_paths_for_the_next_model_request(monkeypatch, tmp_path, resume):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    settings = workspace / "settings.py"
+    settings.write_text("timeout = 10\n", encoding="utf-8")
+    requests = []
+
+    class EditingProvider(FakeProvider):
+        async def stream(self, request):
+            requests.append(list(request.messages))
+            if len(requests) == 1:
+                call = ToolCall("write_file", {"path": "settings.py", "content": "timeout = 30\n"}, id="edit")
+                yield DoneEvent(message=Message.assistant(tool_calls=[call]), finish_reason=FinishReason.TOOL_CALLS)
+            else:
+                yield DoneEvent(message=Message.assistant("ok"))
+
+    store = SessionStore(tmp_path / "sessions")
+    tools = ToolRegistry([WriteFileTool(workspace)], danger_policies={"write": "allow"})
+    provider = EditingProvider()
+    runner = AgentRunner(provider, tools=tools, session_store=store, workspace_root=workspace)
+    assert await runner.run_turn_to_completion("Change timeout") == "ok"
+    assert settings.read_text(encoding="utf-8") == "timeout = 30\n"
+
+    console, output = setup_input(monkeypatch, ["/undo", "/undo", "/exit"])
+    await tui.run_repl(runner, console=console)
+    assert settings.read_text(encoding="utf-8") == "timeout = 10\n"
+    assert 'Restored paths:\n"settings.py"' in output.getvalue()
+    assert "No tracked changes to undo." in output.getvalue()
+
+    _, saved = store.load_session(runner.session_id)
+    assert sum(bool(message.metadata.get("checkpoint_restore")) for message in saved) == 1
+    if resume:
+        runner = AgentRunner(provider, session_store=store, session_id=runner.session_id, workspace_root=workspace)
+    assert await runner.run_turn_to_completion("Verify timeout") == "ok"
+
+    sent = requests[-1]
+    assert any(message.role == "tool" and "Successfully wrote" in message.tool_text() for message in sent)
+    notice = sent[-2]
+    assert notice.metadata["checkpoint_restore"] is True
+    assert 'Restored paths:\n"settings.py"' in notice.text
+    assert "Re-read affected paths" in notice.text
 
 
 @pytest.mark.asyncio
