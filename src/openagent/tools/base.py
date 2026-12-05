@@ -6,7 +6,7 @@ Licensed under the Apache License, Version 2.0.
 
 from __future__ import annotations
 
-import html
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -39,10 +39,17 @@ class ToolResult:
 
     def to_tool_message(self, name: str | None = None) -> Message:
         """Convert this ToolResult into a canonical tool-role Message."""
+        # Neutralize reserved tag prefixes without parsing or rewriting source text.
+        output = re.sub(
+            r"<(?=/?tool_output[\s/>])",
+            "&lt;",
+            self.output,
+            flags=re.IGNORECASE,
+        )
         return Message.tool_result(
             call_id=self.call_id,
             name=name or "",
-            content=f"<tool_output>\n{bounded_output(html.escape(self.output), MAX_TOOL_OUTPUT_BYTES - 30)}\n</tool_output>",
+            content=f"<tool_output>\n{bounded_output(output, MAX_TOOL_OUTPUT_BYTES - 30)}\n</tool_output>",
             is_error=self.is_error,
             structured_data=self.structured_data,
             metadata=self.metadata,
