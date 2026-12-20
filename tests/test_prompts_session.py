@@ -170,6 +170,47 @@ def test_prompt_builder_custom_template_override(tmp_path: Path) -> None:
     assert "Be awesome." in prompt
 
 
+def test_prompt_builder_template_preserves_placeholders_in_values(tmp_path: Path) -> None:
+    workspace = tmp_path / "{tools}"
+    workspace.mkdir()
+    (workspace / "AGENTS.md").write_text("Keep {trust_boundaries} literal.", encoding="utf-8")
+    builder = PromptBuilder(
+        name="Agent {role_description}",
+        role_description="Use {tools} carefully.",
+        guidelines=["Keep {extra_instructions} literal."],
+        template=(
+            "{name}\n{role_description}\n{workspace}\n"
+            "{tools}\n{guidelines}\n{extra_instructions}\n{project_instructions}"
+        ),
+    )
+    prompt = builder.build_system_prompt(
+        workspace_root=workspace,
+        tools=[DummyEchoTool()],
+        extra_instructions="Keep {project_instructions} literal.",
+    )
+
+    assert "Agent {role_description}" in prompt
+    assert "Use {tools} carefully." in prompt
+    assert str(workspace.resolve()) in prompt
+    assert "dummy_echo" in prompt
+    assert "Keep {extra_instructions} literal." in prompt
+    assert "Keep {project_instructions} literal." in prompt
+    assert "Keep {trust_boundaries} literal." in prompt
+    assert prompt.count("## Trust Boundaries") == 1
+
+
+def test_prompt_builder_template_repeated_and_unknown_placeholders(tmp_path: Path) -> None:
+    builder = PromptBuilder(
+        name="TestBot",
+        template="{name} {unknown} {name}\n{trust_boundaries}",
+    )
+
+    prompt = builder.build_system_prompt(workspace_root=tmp_path)
+
+    assert prompt.startswith("TestBot {unknown} TestBot\n")
+    assert prompt.count("## Trust Boundaries") == 1
+
+
 # =========================================================================== #
 # SessionMetadata Tests
 # =========================================================================== #
