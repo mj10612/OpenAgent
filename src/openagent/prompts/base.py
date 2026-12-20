@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import logging
 import platform
+import re
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from openagent.core.types import ToolSpec
 from openagent.tools.base import Tool
@@ -188,8 +188,8 @@ class PromptBuilder:
         project_section = self.format_project_instructions(resolved_ws)
 
         if self.template:
-            # Substitute known variables
-            replacements: dict[str, Any] = {
+            # Substitute known variables in a single pass so inserted text stays literal.
+            replacements = {
                 "name": self.name,
                 "role_description": self.role_description,
                 "workspace": str(resolved_ws),
@@ -201,9 +201,11 @@ class PromptBuilder:
                 "project_instructions": project_section,
                 "trust_boundaries": TRUST_BOUNDARIES,
             }
-            res = self.template
-            for key, val in replacements.items():
-                res = res.replace(f"{{{key}}}", str(val))
+            res = re.sub(
+                r"\{([a-z_]+)\}",
+                lambda match: replacements.get(match.group(1), match.group(0)),
+                self.template,
+            )
             additions = [] if "{trust_boundaries}" in self.template else [TRUST_BOUNDARIES]
             if project_section and "{project_instructions}" not in self.template:
                 additions.append(project_section)
