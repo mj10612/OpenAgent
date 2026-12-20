@@ -50,6 +50,7 @@ from ..core.types import (
 )
 from ..utils.http import HttpTransport
 from ..utils.sse import iter_sse
+from ..utils.usage import token_count
 
 
 class GeminiProvider(ChatProvider):
@@ -255,18 +256,17 @@ class GeminiProvider(ChatProvider):
                     return
 
                 if "usageMetadata" in chunk:
-                    meta = chunk["usageMetadata"]
-                    candidate_tokens = int(
-                        meta.get(
-                            "candidatesTokenCount", usage.completion_tokens - usage.reasoning_tokens
-                        )
+                    meta = chunk["usageMetadata"] or {}
+                    candidate_tokens = token_count(
+                        meta.get("candidatesTokenCount"),
+                        usage.completion_tokens - usage.reasoning_tokens,
                     )
-                    reasoning_tokens = int(meta.get("thoughtsTokenCount", usage.reasoning_tokens))
+                    reasoning_tokens = token_count(meta.get("thoughtsTokenCount"), usage.reasoning_tokens)
                     usage = Usage(
-                        prompt_tokens=int(meta.get("promptTokenCount", usage.prompt_tokens)),
+                        prompt_tokens=token_count(meta.get("promptTokenCount"), usage.prompt_tokens),
                         completion_tokens=candidate_tokens + reasoning_tokens,
                         reasoning_tokens=reasoning_tokens,
-                        cached_tokens=int(meta.get("cachedContentTokenCount", usage.cached_tokens)),
+                        cached_tokens=token_count(meta.get("cachedContentTokenCount"), usage.cached_tokens),
                     )
                     yield UsageEvent(usage=usage)
 

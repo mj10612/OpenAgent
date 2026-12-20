@@ -44,6 +44,7 @@ from ..core.types import (
     Usage,
 )
 from ..utils.http import HttpTransport
+from ..utils.usage import token_count
 
 
 class OllamaProvider(ChatProvider):
@@ -272,8 +273,8 @@ class OllamaProvider(ChatProvider):
 
                 if chunk.get("done"):
                     done_received = True
-                    prompt_tokens = int(chunk.get("prompt_eval_count", 0))
-                    completion_tokens = int(chunk.get("eval_count", 0))
+                    prompt_tokens = token_count(chunk.get("prompt_eval_count"))
+                    completion_tokens = token_count(chunk.get("eval_count"))
                     usage = Usage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
                     yield UsageEvent(usage=usage)
 

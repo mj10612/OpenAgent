@@ -45,6 +45,7 @@ from ..core.types import (
 )
 from ..utils.http import HttpTransport
 from ..utils.sse import iter_sse
+from ..utils.usage import token_count
 
 API_VERSION = "2023-06-01"
 
@@ -288,11 +289,11 @@ class AnthropicProvider(ChatProvider):
                             usage = Usage(
                                 # Anthropic reports uncached input, cache reads,
                                 # and cache creation as disjoint input counts.
-                                prompt_tokens=sum(int(msg_usage.get(key, 0)) for key in (
+                                prompt_tokens=sum(token_count(msg_usage.get(key)) for key in (
                                     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
                                 )),
-                                completion_tokens=int(msg_usage.get("output_tokens", 0)),
-                                cached_tokens=int(msg_usage.get("cache_read_input_tokens", 0)),
+                                completion_tokens=token_count(msg_usage.get("output_tokens")),
+                                cached_tokens=token_count(msg_usage.get("cache_read_input_tokens")),
                             )
 
                         case "content_block_start":
@@ -382,8 +383,8 @@ class AnthropicProvider(ChatProvider):
                             if delta_usage := data.get("usage"):
                                 usage = Usage(
                                     prompt_tokens=usage.prompt_tokens,
-                                    completion_tokens=int(
-                                        delta_usage.get("output_tokens", usage.completion_tokens)
+                                    completion_tokens=token_count(
+                                        delta_usage.get("output_tokens"), usage.completion_tokens,
                                     ),
                                     cached_tokens=usage.cached_tokens,
                                 )
