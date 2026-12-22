@@ -287,7 +287,17 @@ async def test_web_fetch_closes_original_streamed_response():
 
 
 @pytest.mark.asyncio
-async def test_web_stream_download_limit_stops_reading(monkeypatch):
+@pytest.mark.parametrize("length", ["", "invalid", "2_097_153"])
+async def test_web_fetch_ignores_invalid_content_length(length):
+    response = httpx.Response(200, headers={"content-length": length}, stream=httpx.ByteStream(b"ok"))
+    with patch.object(httpx.AsyncClient, "send", AsyncMock(return_value=response)):
+        result = await WebFetchTool().execute(url="https://8.8.8.8")
+    assert not result.is_error and result.output == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"content-length": "invalid"}])
+async def test_web_stream_download_limit_stops_reading(headers):
     class Endless(httpx.AsyncByteStream):
         chunks = 0
         async def __aiter__(self):
@@ -295,7 +305,7 @@ async def test_web_stream_download_limit_stops_reading(monkeypatch):
                 self.chunks += 1
                 yield b"x" * 65536
     stream = Endless()
-    response = httpx.Response(200, stream=stream)
+    response = httpx.Response(200, headers=headers, stream=stream)
     with patch.object(httpx.AsyncClient, "send", AsyncMock(return_value=response)), patch("openagent.tools.agent_tools._public_address", AsyncMock(return_value="93.184.216.34")):
         result = await WebFetchTool().execute(url="https://example.com", max_chars=1)
     assert result.is_error and "download limit" in result.output

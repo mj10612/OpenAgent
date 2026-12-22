@@ -296,7 +296,13 @@ class WebFetchTool(Tool):
                         decoder = zlib.decompressobj(31 if encoding == "gzip" else 15) if encoding in ("gzip", "deflate") else None
                         brotli_decoder = brotli.Decompressor() if encoding == "br" else None
                         cap = 2 * 1024 * 1024
-                        if int(response.headers.get("content-length", "0")) > cap:
+                        length = response.headers.get("content-length", "").strip()
+                        try:
+                            declared = int(length) if length.isascii() and length.isdecimal() else None
+                        except ValueError:
+                            # Extremely long digit strings can exceed Python's conversion limit.
+                            declared = None
+                        if declared is not None and declared > cap:
                             raise ValueError("Response exceeds 2 MB download limit")
                         body = bytearray()
                         downloaded = 0
