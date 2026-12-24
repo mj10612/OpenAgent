@@ -397,6 +397,26 @@ async def test_run_repl_loop() -> None:
     assert "Exiting OpenAgent" in output
 
 
+@pytest.mark.asyncio
+async def test_repl_clear_discards_pending_images() -> None:
+    runner = MagicMock()
+    runner.model = "test-model"
+    runner.workspace_root = "."
+    runner.session_id = "test-session-1234"
+    commands = ["/attach img.png", "/clear", "hello", "/exit"]
+    with (
+        patch("builtins.input", side_effect=commands),
+        patch("prompt_toolkit.PromptSession.prompt_async", side_effect=commands),
+        patch("openagent.attachments.load_images", return_value=[]) as load_images,
+        patch("openagent.tui.app._run_repl_turn") as turn,
+    ):
+        await run_repl(runner, console=Console(file=io.StringIO()))
+
+    load_images.assert_called_once_with(["img.png"], runner.provider)
+    turn.assert_awaited_once()
+    assert turn.await_args_list[0].args[1] == "hello"
+
+
 def test_cli_flags_before_subcommand() -> None:
     from openagent.cli import _build_parser
 

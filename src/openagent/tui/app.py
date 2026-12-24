@@ -304,6 +304,7 @@ async def run_repl(
 
         if not multiline and stripped.lower() == "/clear":
             runner.reset()
+            pending_images.clear()
             active_console.print("[green]✔ Context cleared and session reset.[/green]")
             continue
 
