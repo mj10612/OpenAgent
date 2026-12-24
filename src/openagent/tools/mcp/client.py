@@ -19,6 +19,7 @@ from typing import Any, Literal
 import anyio
 import httpx
 import httpx2
+import mcp
 import mcp.types as types
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
@@ -34,8 +35,20 @@ from openagent.tools.base import (
     bounded_output,
 )
 
+# SDK 2.4 added typed disconnect errors. Earlier releases report a plain MCPError.
+_DISCONNECT_ERRORS = tuple(
+    error
+    for error in (
+        getattr(mcp, "SessionNotFoundError", None),
+        getattr(mcp, "ConnectionClosedError", None),
+    )
+    if error is not None
+)
+
 
 def _transport_failed(exc: BaseException) -> bool:
+    if isinstance(exc, _DISCONNECT_ERRORS):
+        return True
     if isinstance(exc, (ConnectionError, OSError, EOFError, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError, httpx.TransportError, httpx2.TransportError)):
         return True
     if isinstance(exc, BaseExceptionGroup):
