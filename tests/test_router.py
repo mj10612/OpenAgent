@@ -6,6 +6,8 @@ Licensed under the Apache License, Version 2.0.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from openagent.core.presets import PRESETS
@@ -56,6 +58,21 @@ def test_model_reference_parse_tagged_slash() -> None:
     provider = router.resolve("ollama/llama3.2:latest")
     assert isinstance(provider, OllamaProvider)
     assert provider.model == "llama3.2:latest"
+
+
+@pytest.mark.parametrize("prefix", ["", "ollama/"])
+def test_tagged_model_uses_ollama_preset(prefix: str) -> None:
+    preset = replace(
+        PRESETS["ollama"],
+        base_url="http://ollama.test:1234",
+        body_defaults={"keep_alive": "10m"},
+    )
+    router = ProviderRouter({"ollama": preset})
+    provider = router.resolve(f"{prefix}llama3.2:latest")
+    assert isinstance(provider, OllamaProvider)
+    assert provider.model == "llama3.2:latest"
+    assert provider.base_url == preset.base_url
+    assert provider.extra_body == preset.body_defaults
 
 
 def test_router_resolve_preset_names(monkeypatch: pytest.MonkeyPatch) -> None:

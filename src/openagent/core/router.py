@@ -156,7 +156,10 @@ class ProviderRouter:
                 **kwargs,
             )
 
-        if ":" in ref.model_name:
+        preset = self.routing_preset(ref, base_url=base_url)
+        tagged = ":" in ref.model_name
+        if tagged and preset is None:
+            # Preserve local Ollama routing when a custom registry omits Ollama.
             from ..providers.ollama import OllamaProvider
 
             return OllamaProvider(
@@ -167,10 +170,8 @@ class ProviderRouter:
                 **kwargs,
             )
 
-        # Use the same offline preset selection as readiness diagnostics.
-        preset = self.routing_preset(ref, base_url=base_url)
         if preset is not None:
-            direct = self._find_preset(ref.model_name)
+            direct = not tagged and self._find_preset(ref.model_name)
             model = (preset.default_model or ref.model_name) if direct else ref.model_name
             return self._instantiate_preset(
                 preset,
