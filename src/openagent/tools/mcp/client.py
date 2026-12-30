@@ -141,6 +141,11 @@ class MCPClient:
                 # A fresh transport may expose a different tool set.
                 await self._list_tools_once()
                 self._reconnect_needed = False
+            except asyncio.CancelledError:
+                # Discovery may have been cancelled after the handshake succeeded.
+                self._is_connected = False
+                self._reconnect_needed = True
+                raise
             except Exception:
                 self._retry_after = time.monotonic() + 1.0
                 self._reconnect_needed = True

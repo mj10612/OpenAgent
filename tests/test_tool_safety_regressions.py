@@ -361,6 +361,32 @@ async def test_mcp_lifecycle_owned_across_registry_child_tasks():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_at", ["connect", "discovery"])
+async def test_mcp_retries_after_cancelled_reconnect(monkeypatch, cancel_at):
+    client = MCPClient(MCPServerConfig(name="stub", command="stub"))
+    client._reconnect_needed = True
+    attempts = 0
+
+    async def connect():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 and cancel_at == "connect":
+            raise asyncio.CancelledError
+        client._session = AsyncMock()
+        client._is_connected = True
+        client._session.list_tools.return_value.tools = []
+        client._session.list_tools.return_value.next_cursor = None
+        if attempts == 1:
+            client._session.list_tools.side_effect = asyncio.CancelledError
+
+    monkeypatch.setattr(client, "connect", connect)
+    with pytest.raises(asyncio.CancelledError):
+        await client.list_tools()
+    assert await client.list_tools() == []
+    assert attempts == 2
+
+
+@pytest.mark.asyncio
 async def test_real_stdio_mcp_reconnect_across_tasks(tmp_path):
     """Exercise the SDK's actual transport/session cancel scopes without network."""
     server = tmp_path / "server.py"
