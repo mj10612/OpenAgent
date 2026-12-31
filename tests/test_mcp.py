@@ -11,14 +11,30 @@ from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import mcp
 import mcp.types as types
 import pytest
 
 from openagent.core.types import ToolCall
 from openagent.tools.base import ToolResult
-from openagent.tools.mcp.client import MCPClient, MCPServerConfig, MCPTool
+from openagent.tools.mcp.client import MCPClient, MCPServerConfig, MCPTool, _transport_failed
 from openagent.tools.mcp.manager import MCPManager
 from openagent.tools.registry import ToolRegistry
+
+
+@pytest.mark.parametrize("name", ["SessionNotFoundError", "ConnectionClosedError"])
+def test_typed_transport_errors_do_not_require_specific_message_text(name: str) -> None:
+    error = getattr(mcp, name, None)
+    if error is None:
+        pytest.skip("Typed disconnect errors require MCP SDK 2.4+")
+    assert _transport_failed(error(-32600, "offline"))
+
+
+def test_legacy_disconnect_and_ordinary_rpc_errors() -> None:
+    assert _transport_failed(mcp.MCPError(-32600, "Session terminated"))
+    assert not _transport_failed(mcp.MCPError(-32601, "Method not found"))
+    assert not _transport_failed(ValueError("Session terminated"))
+
 
 # --------------------------------------------------------------------------- #
 # MCPServerConfig tests
