@@ -668,6 +668,16 @@ def _emit_json(value) -> None:
     print(json.dumps(value, ensure_ascii=False, allow_nan=False))
 
 
+_SENSITIVE_HEADER_RE = re.compile(
+    r'(?:authorization|api[-_]?key|token|secret|cookie|pass(?:word|wd)|credential|private[-_]?key|(?:^|[-_])auth(?:$|[-_]))',
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_header(name: str) -> bool:
+    return bool(_SENSITIVE_HEADER_RE.search(name.strip()))
+
+
 def _redact(value, cfg: OpenAgentConfig | None = None, *, api_key: str | None = None):
     credential_suffixes = ('API_KEY', 'ACCESS_TOKEN', 'AUTH_TOKEN')
     secrets = [api_key] if api_key else []
@@ -675,7 +685,7 @@ def _redact(value, cfg: OpenAgentConfig | None = None, *, api_key: str | None = 
         secrets.append(cfg.api_key)
     secrets.extend(v for k, v in os.environ.items() if k.endswith(credential_suffixes) and v)
     for server in cfg.mcp_servers if cfg is not None else []:
-        secrets.extend((server.headers or {}).values())
+        secrets.extend(v for k, v in (server.headers or {}).items() if _is_sensitive_header(k) and v)
         secrets.extend(v for k, v in (server.env or {}).items() if k.endswith(credential_suffixes) and v)
     pattern = '|'.join(re.escape(secret) for secret in sorted(set(filter(None, secrets)), key=len, reverse=True))
     def clean(item):
