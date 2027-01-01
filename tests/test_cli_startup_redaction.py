@@ -56,3 +56,46 @@ def test_errors_before_loaded_config_redact_cli_and_environment(mode, stage, tmp
     output = capsys.readouterr().out
     assert secret not in output and 'fake-environment-secret' not in output
     assert json.loads(output)['outcome'] == 'error'
+
+
+def test_redact_preserves_non_sensitive_mcp_headers_and_redacts_credentials():
+    cfg = OpenAgentConfig(
+        mcp_servers=[
+            MCPServerConfig(
+                name='remote',
+                transport='http',
+                url='https://example.com',
+                headers={
+                    'Content-Type': 'application/json',
+                    'Accept': 'text/event-stream',
+                    'Connection': 'keep-alive',
+                    'Authorization': 'Bearer fake-header-secret',
+                    'X-API-Key': 'fake-api-key-val',
+                    'Cookie': 'sid=fake-cookie-val',
+                    'X-Custom-Token': 'fake-token-val',
+                    'X-Webhook-Secret': 'fake-webhook-secret',
+                },
+            )
+        ]
+    )
+    payload = {
+        'assistant': (
+            'Send application/json over text/event-stream with keep-alive; '
+            'auth=Bearer fake-header-secret key=fake-api-key-val '
+            'cookie=sid=fake-cookie-val tok=fake-token-val sec=fake-webhook-secret'
+        )
+    }
+    redacted = cli._redact(payload, cfg)
+    text = redacted['assistant']
+    assert 'application/json' in text
+    assert 'text/event-stream' in text
+    assert 'keep-alive' in text
+    for secret_val in (
+        'Bearer fake-header-secret',
+        'fake-api-key-val',
+        'sid=fake-cookie-val',
+        'fake-token-val',
+        'fake-webhook-secret',
+    ):
+        assert secret_val not in text
+    assert text.count('[REDACTED]') == 5
